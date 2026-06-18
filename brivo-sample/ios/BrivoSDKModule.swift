@@ -33,18 +33,14 @@ class BrivoSDKModule: RCTEventEmitter {
 
       let regionValue: Region = configInput.useEuRegion ? .eu : .us
 
-      let brivoConfig = try BrivoSDKConfiguration(
+      let brivoConfig = try BrivoSDKConfiguration.Builder(
         clientId: configInput.clientId,
         clientSecret: configInput.clientSecret,
-        useSDKStorage: configInput.useSDKStorage,
-        region: regionValue,
-        shouldPromptForContinuation: true,
-        authUrl: nil,
-        apiUrl: nil,
-        smartHomeUrl: nil,
-        smartHomeUrlV1: nil,
-        smartHomeUrlV4: nil
+        useSDKStorage: configInput.useSDKStorage
       )
+        .region(regionValue)
+        .shouldPromptForContinuation(true)
+        .build()
       BrivoSDK.instance.configure(brivoConfiguration: brivoConfig)
       onSuccess("SDK initialized successful")
     } catch {
@@ -130,6 +126,7 @@ class BrivoSDKModule: RCTEventEmitter {
       let stream = await sdkAccess.unlockAccessPoint(
         passId: passId,
         accessPointId: accessPointId,
+        unlockStrategy: nil,
         cancellationSignal: nil
       )
       do {
