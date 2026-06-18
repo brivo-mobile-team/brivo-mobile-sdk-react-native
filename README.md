@@ -6,8 +6,8 @@
 
 #
 The current sample app uses the following mobile sdk's:
-- iOS: [2.7.1](https://github.com/brivo-mobile-team/brivo-mobile-sdk-ios/releases/tag/2.7.1)
-- Android: [2.7.0](https://github.com/brivo-mobile-team/brivo-mobile-sdk-android/releases/tag/2.6.2)
+- iOS: [3.3.0](https://github.com/brivo-mobile-team/brivo-mobile-sdk-ios/releases/tag/3.3.0)
+- Android: [3.3.1](https://github.com/brivo-mobile-team/brivo-mobile-sdk-android/releases/tag/3.3.1)
 ##
 
 This README would normally document whatever steps are necessary to get your application up and running.
