@@ -128,10 +128,13 @@ export default class PassesScreen extends Component {
         BrivoSDK.unlockNearestAccessPoint();
     }
 
-    onAccessPointClicked = (item) => {
+    onAccessPointClicked = (item, unlockStrategy = null) => {
         this.setState({ isLoading: true });
 
-        BrivoSDK.unlockAccessPoint(item.passId, item.id.toString());
+        // unlockStrategy is optional. Pass null (default) for standard behavior, or a
+        // token from the native-owned constants to override — e.g.
+        // BrivoSDK.getConstants().UnlockStrategy.ForceInternetUnlockForBrivoDoors.
+        BrivoSDK.unlockAccessPoint(item.passId, item.id.toString(), unlockStrategy);
       }
 
     render() {

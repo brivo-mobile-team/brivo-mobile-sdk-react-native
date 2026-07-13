@@ -27,7 +27,8 @@ RCT_EXTERN_METHOD(retrieveSDKLocallyStoredPasses:(RCTPromiseResolveBlock)resolve
                   onFailed:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(unlockAccessPoint:(NSString *)passId
-                  accessPointId:(NSString *)accessPointId)
+                  accessPointId:(NSString *)accessPointId
+                  unlockStrategy:(NSString *)unlockStrategy)
 
 RCT_EXTERN_METHOD(refreshPass:(NSString *)brivoTokensJSON
                   onSuccess:(RCTPromiseResolveBlock)resolve
