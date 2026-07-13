@@ -5,8 +5,9 @@ import com.brivo.sdk.BrivoSDKInitializationException
 import com.brivo.sdk.access.BrivoSDKAccess
 import com.brivo.sdk.enums.AccessPointCommunicationState
 import com.brivo.sdk.enums.ServerRegion
+import com.brivo.sdk.enums.UnlockStrategy
 import com.brivo.sdk.localauthentication.BrivoSDKLocalAuthentication
-import com.brivo.sdk.model.BrivoConfiguration
+import com.brivo.sdk.model.configuration.BrivoConfiguration
 import com.brivo.sdk.model.BrivoError
 import com.brivo.sdk.model.BrivoResult
 import com.brivo.sdk.model.BrivoSDKApiState
@@ -51,6 +52,18 @@ class BrivoSDKModule(reactApplicationContext: ReactApplicationContext) : ReactCo
     )
 
     override fun getName(): String = "BrivoSDKModule"
+
+    // Single source of truth mapping the wire token (exported to JS via getConstants)
+    // to the native UnlockStrategy. JS never hardcodes the token — it reads it from
+    // BrivoSDKModule.getConstants().UnlockStrategy.
+    private val unlockStrategyTokens: Map<String, UnlockStrategy> = mapOf(
+        "ForceInternetUnlockForBrivoDoors" to UnlockStrategy.ForceInternetUnlockForBrivoDoors
+    )
+
+    // Exposes the recognized unlock-strategy tokens to JS so callers reference them
+    // by name instead of hardcoding the wire string.
+    override fun getConstants(): Map<String, Any> =
+        mapOf("UnlockStrategy" to unlockStrategyTokens.keys.associateWith { it })
 
     @ReactMethod
     fun init(brivoConfigurationJSON: String?, promise: Promise) {
@@ -150,13 +163,25 @@ class BrivoSDKModule(reactApplicationContext: ReactApplicationContext) : ReactCo
     }
 
     @ReactMethod
-    fun unlockAccessPoint( passId: String, accessPointId: String){
+    fun unlockAccessPoint(passId: String, accessPointId: String, unlockStrategy: String?){
+        val strategy: UnlockStrategy?
+        if (unlockStrategy != null) {
+            strategy = unlockStrategyTokens[unlockStrategy]
+            if (strategy == null) {
+                // Fail loud: an unknown token is a caller bug, not a silent fallback to default.
+                sendEvent(EventNames.UnlockAccessPointUpdate, "Unknown unlockStrategy: $unlockStrategy")
+                return
+            }
+        } else {
+            strategy = null
+        }
         val shouldContinueDefferedResult = CompletableDeferred<Boolean>()
         launch {
             BrivoSDKAccess.unlockAccessPoint(passId,accessPointId,
                 shouldContinueUnlockOperation = {
                     shouldContinueDefferedResult.await()
-                }).collect{ result ->
+                },
+                unlockStrategy = strategy).collect{ result ->
                 when(result.communicationState){
                     AccessPointCommunicationState.SCANNING -> {
                         sendEvent(EventNames.UnlockAccessPointUpdate, "Scanning")

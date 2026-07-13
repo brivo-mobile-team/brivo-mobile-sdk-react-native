@@ -117,8 +117,23 @@ class BrivoSDKModule: RCTEventEmitter {
     }
   }
 
-  @objc(unlockAccessPoint:accessPointId:)
-  func unlockAccessPoint(_ passId: String, accessPointId: String) {
+  @objc(unlockAccessPoint:accessPointId:unlockStrategy:)
+  func unlockAccessPoint(_ passId: String,
+                         accessPointId: String,
+                         unlockStrategy: String?) {
+    let strategy: UnlockStrategy?
+    if let token = unlockStrategy {
+      guard let mapped = Self.unlockStrategyTokens[token] else {
+        // Fail loud: an unknown token is a caller bug, not a silent fallback to default.
+        sendEvent(withName: "UnlockAccessPointUpdate",
+                  body: ["error": "Unknown unlockStrategy: \(token)"])
+        return
+      }
+      strategy = mapped
+    } else {
+      strategy = nil
+    }
+
     BrivoSDKAccess.instance().turnOnCentral()
     let sdkAccess = BrivoSDKAccess.instance()
 
@@ -126,7 +141,7 @@ class BrivoSDKModule: RCTEventEmitter {
       let stream = await sdkAccess.unlockAccessPoint(
         passId: passId,
         accessPointId: accessPointId,
-        unlockStrategy: nil,
+        unlockStrategy: strategy,
         cancellationSignal: nil
       )
       do {
@@ -307,6 +322,13 @@ class BrivoSDKModule: RCTEventEmitter {
 
   // MARK: - Private
 
+  /// Single source of truth mapping the wire token (exported to JS via
+  /// `constantsToExport`) to the native `UnlockStrategy`. JS never hardcodes
+  /// the token — it reads it from `BrivoSDKModule.getConstants().UnlockStrategy`.
+  private static let unlockStrategyTokens: [String: UnlockStrategy] = [
+    "ForceInternetUnlockForBrivoDoors": .forceInternetUnlockforBrivoDoors
+  ]
+
   @MainActor private func resetCancellationTimer() {
     self.cancellationTimer?.invalidate()
     self.cancellationTimer = nil
@@ -316,6 +338,14 @@ class BrivoSDKModule: RCTEventEmitter {
 
   @objc override static func requiresMainQueueSetup() -> Bool {
     return true
+  }
+
+  /// Exposes the recognized unlock-strategy tokens to JS as
+  /// `BrivoSDKModule.UnlockStrategy`, so callers reference them by name
+  /// instead of hardcoding the wire string.
+  @objc override func constantsToExport() -> [AnyHashable: Any]! {
+    let tokens = Dictionary(uniqueKeysWithValues: Self.unlockStrategyTokens.keys.map { ($0, $0) })
+    return ["UnlockStrategy": tokens]
   }
 
   @objc override func supportedEvents() -> [String]! {
