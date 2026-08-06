@@ -20,16 +20,16 @@ npm install -g yarn
 Before running the app, you must provide your Brivo API credentials. Open `PassesScreen.js` and replace the placeholder values in the `BrivoSDK.init` call:
 
 ```javascript
-BrivoSDK.init(JSON.stringify({
-    "clientId": "<your-client-id>",
-    "clientSecret": "<your-client-secret>",
-    "useSDKStorage": true,
-    "useEuRegion": false,
-}))
+BrivoSDK.init({
+    clientId: "<your-client-id>",
+    clientSecret: "<your-client-secret>",
+    useSDKStorage: true,
+    useEuRegion: false,
+})
 ```
 
 - `clientId` and `clientSecret` are required. You can obtain these from the Brivo developer portal.
-- `useEuRegion` should be set to `true` if your account is on the EU region, `false` for US.
+- `useEuRegion` should be set to `true` if your account is on the EU region, `false` for US. Keep it stable for the lifetime of the process — stored passes are scoped to the region.
 - Without valid credentials, the SDK will fail to initialize and the app will show an error on launch.
 
 Once the SDK is initialized, you can use the **ADD PASS** button to redeem a pass by entering your email and token. After redeeming, the app will display your access points which you can tap to unlock.

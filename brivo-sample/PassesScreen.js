@@ -1,13 +1,13 @@
 import React, { Component } from 'react';
-import { SectionList, StyleSheet, Text, TouchableOpacity, View, NativeModules, ActivityIndicator } from 'react-native';
-import { NativeEventEmitter } from 'react-native';
-
-const BrivoSDK = NativeModules.BrivoSDKModule
-const brivoEventEmitter = new NativeEventEmitter(BrivoSDK);
+import { SectionList, StyleSheet, Text, TouchableOpacity, View, ActivityIndicator } from 'react-native';
+import BrivoSDK from './BrivoSDK';
 
 export default class PassesScreen extends Component {
     constructor(props) {
         super(props);
+        // Guards against the navigation 'focus' listener calling retrieveData()
+        // before BrivoSDK.init(...) has resolved.
+        this.sdkInitialized = false;
         this.state = {
             isLoading: true,
             sdkVersion: "",
@@ -17,16 +17,12 @@ export default class PassesScreen extends Component {
 
     retrieveData = () => {
         BrivoSDK.retrieveSDKLocallyStoredPasses()
-            .then(result => {
-                if (result) {
-                    passesJson = JSON.parse(result)
-                } else {
-                    passesJson = []
-                }
+            .then(passes => {
+                // Show what's stored right away, then swap in the refreshed copies.
                 this.setState({
-                    dataSource: passesJson
+                    dataSource: passes
                 });
-                this.refreshData()
+                return this.refreshData(passes)
             })
             .catch((error) => {
                 alert(error)
@@ -47,31 +43,27 @@ export default class PassesScreen extends Component {
         })
     }
 
-    refreshData = () => {
-        const refreshPromises = this.state.dataSource.map((item, index) => {
-            const brivoTokens = item.brivoOnairPassCredentials.tokens;
-            const brivoTokenJSON = JSON.stringify(brivoTokens);
-    
-            return BrivoSDK.refreshPass(brivoTokenJSON)
-                .then(response => {
-                    const newData = [...this.state.dataSource];
-                    newData[index] = JSON.parse(response);
-                    this.setState({ dataSource: newData });
-                })
-                .catch(error => {
-                    console.error("Error refreshing pass for account:", item.accountName, error);
-                });
+    // Passes are an argument, not state: setState is batched, so this.state was still the old [].
+    refreshData = (passes) => {
+        return Promise.all(
+            passes.map(pass =>
+                // Credentials are optional; refreshPass rejects rather than map throwing.
+                BrivoSDK.refreshPass(pass.brivoOnairPassCredentials?.tokens)
+                    .then(refreshedPass => refreshedPass ?? pass)
+                    .catch(error => {
+                        console.error("Error refreshing pass for account:", pass.accountName, error);
+                        return pass;
+                    })
+            )
+        ).then(refreshedPasses => {
+            // One setState with the resolved array; per-pass writes could overwrite each other.
+            this.setState({ dataSource: refreshedPasses, isLoading: false });
         });
-    
-        Promise.all(refreshPromises)
-            .then(() => {
-                this.setState({ isLoading: false });
-            });
-    } 
+    }
 
     componentDidMount() {
-        this.unlockAccessPointListener = brivoEventEmitter.addListener(
-            'UnlockAccessPointUpdate',
+        this.unlockAccessPointListener = BrivoSDK.addListener(
+            BrivoSDK.EventNames.unlockAccessPointUpdate,
             (data) => {
               console.log('UnlockAccessPointUpdate event received:', data);
               this.setState({ isLoading: false });
@@ -83,8 +75,8 @@ export default class PassesScreen extends Component {
             }
           );
 
-          this.unlockNearestAccessPointListener = brivoEventEmitter.addListener(
-            'UnlockNearestAccessPointUpdate',
+          this.unlockNearestAccessPointListener = BrivoSDK.addListener(
+            BrivoSDK.EventNames.unlockNearestAccessPointUpdate,
             (data) => {
               console.log('UnlockNearestAccessPointUpdate event received:', data);
 
@@ -97,19 +89,23 @@ export default class PassesScreen extends Component {
             }
           );
         this._unsubscribe = this.props.navigation.addListener('focus', () => {
-            this.retrieveData()
+            if (this.sdkInitialized) {
+                this.retrieveData()
+            }
         });
-        BrivoSDK.init(JSON.stringify({
-            "clientId": "<clientID>",
-            "clientSecret": "<clientSecret>",
-            "useSDKStorage": true,
-            "useEuRegion": false,
-        }))
+        BrivoSDK.init({
+            clientId: "<clientID>",
+            clientSecret: "<clientSecret>",
+            useSDKStorage: true,
+            useEuRegion: false,
+        })
             .then(result => {
+                this.sdkInitialized = true;
                 this.retrieveData()
             })
             .catch((error) => {
                 alert(error)
+                this.setState({ isLoading: false })
             });
     }
 
@@ -131,11 +127,11 @@ export default class PassesScreen extends Component {
     onAccessPointClicked = (item, unlockStrategy = null) => {
         this.setState({ isLoading: true });
 
-        // unlockStrategy is optional. Pass null (default) for standard behavior, or a
+        // unlockStrategy is optional. Omit it (or pass null) for the default behavior, or a
         // token from the native-owned constants to override — e.g.
-        // BrivoSDK.getConstants().UnlockStrategy.ForceInternetUnlockForBrivoDoors.
+        // BrivoSDK.UnlockStrategy.ForceInternetUnlockForBrivoDoors.
         BrivoSDK.unlockAccessPoint(item.passId, item.id.toString(), unlockStrategy);
-      }
+    }
 
     render() {
         console.log("State ", this.state)
@@ -249,4 +245,4 @@ const passesScreenStyles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center'
     }
-})     
+})

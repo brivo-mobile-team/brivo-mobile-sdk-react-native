@@ -1,6 +1,6 @@
 {
   "name": "brivo",
-  "version": "2.6.2",
+  "version": "3.3.2",
   "private": true,
   "scripts": {
     "android": "react-native run-android",

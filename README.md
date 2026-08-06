@@ -6,7 +6,7 @@
 
 #
 The current sample app uses the following mobile sdk's:
-- iOS: [3.3.0](https://github.com/brivo-mobile-team/brivo-mobile-sdk-ios/releases/tag/3.3.0)
+- iOS: [3.3.3](https://github.com/brivo-mobile-team/brivo-mobile-sdk-ios/releases/tag/3.3.3)
 - Android: [3.3.1](https://github.com/brivo-mobile-team/brivo-mobile-sdk-android/releases/tag/3.3.1)
 ##
 
