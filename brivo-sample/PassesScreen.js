@@ -49,15 +49,19 @@ export default class PassesScreen extends Component {
             passes.map(pass =>
                 // Credentials are optional; refreshPass rejects rather than map throwing.
                 BrivoSDK.refreshPass(pass.brivoOnairPassCredentials?.tokens)
-                    .then(refreshedPass => refreshedPass ?? pass)
                     .catch(error => {
+                        // A failed refresh is transient, so keep the stored copy. This is not the
+                        // revoked case: revocation resolves null, it does not reject.
                         console.error("Error refreshing pass for account:", pass.accountName, error);
                         return pass;
                     })
             )
         ).then(refreshedPasses => {
+            // A null entry is the SDK reporting it evicted that pass (revoked / no longer valid).
+            // Substituting the pre-refresh copy here would put a pass back on screen that storage
+            // no longer holds, so drop it instead.
             // One setState with the resolved array; per-pass writes could overwrite each other.
-            this.setState({ dataSource: refreshedPasses, isLoading: false });
+            this.setState({ dataSource: refreshedPasses.filter(Boolean), isLoading: false });
         });
     }
 
