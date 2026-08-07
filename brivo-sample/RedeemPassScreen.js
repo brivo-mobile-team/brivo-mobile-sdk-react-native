@@ -1,7 +1,6 @@
 import React, { Component } from 'react';
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, NativeModules, ActivityIndicator } from 'react-native';
-
-const BrivoSDK = NativeModules.BrivoSDKModule
+import { StyleSheet, Text, View, TextInput, TouchableOpacity, ActivityIndicator } from 'react-native';
+import BrivoSDK from './BrivoSDK';
 
 export default class RedeemPassScreen extends Component {
   constructor(props) {

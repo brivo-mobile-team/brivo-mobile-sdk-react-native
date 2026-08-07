@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brivo-mobile-team/brivo-mobile-sdk-ios.git",
       "state" : {
-        "revision" : "0cacb9b00daa9a7215a70c5743980a23e474b912",
-        "version" : "3.3.0"
+        "revision" : "a5b179945774e7ea4f65994dfb2ab47317e53d87",
+        "version" : "3.3.3"
       }
     }
   ],

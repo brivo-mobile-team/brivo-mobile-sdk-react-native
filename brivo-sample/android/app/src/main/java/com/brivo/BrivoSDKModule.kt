@@ -15,6 +15,7 @@ import com.brivo.sdk.onair.interfaces.IOnRetrieveSDKLocallyStoredPassesListener
 import com.brivo.sdk.onair.model.BrivoOnairPass
 import com.brivo.sdk.onair.model.BrivoTokens
 import com.brivo.sdk.onair.repository.BrivoSDKOnair
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -102,6 +103,9 @@ class BrivoSDKModule(reactApplicationContext: ReactApplicationContext) : ReactCo
             promise.resolve("SDK initialized successfully")
         } catch (e: BrivoSDKInitializationException) {
             promise.reject(BRIVO_SDK_ERROR, e.localizedMessage)
+        } catch (e: Exception) {
+            // Catch-all: a Gson failure here would otherwise leave the promise unsettled.
+            promise.reject(BRIVO_SDK_ERROR, "Failed to initialize the SDK: ${e.localizedMessage}")
         }
     }
 
@@ -137,10 +141,23 @@ class BrivoSDKModule(reactApplicationContext: ReactApplicationContext) : ReactCo
 
     @ReactMethod
     fun refreshPass(brivoTokensJSON: String?, promise: Promise) {
-        val brivoTokens = Gson().fromJson(
-            brivoTokensJSON,
-            BrivoTokens::class.java
-        )
+        // Gson throws synchronously, outside the coroutine; uncaught it leaves the promise unsettled.
+        val brivoTokens = try {
+            Gson().fromJson(brivoTokensJSON, BrivoTokens::class.java)
+        } catch (e: Exception) {
+            promise.reject(BRIVO_SDK_ERROR, "refreshPass received invalid JSON: ${e.localizedMessage}")
+            return
+        }
+
+        // BrivoTokens fields are nullable with defaults, so unmatched keys yield an object of nulls.
+        if (brivoTokens?.accessToken.isNullOrBlank()) {
+            promise.reject(
+                BRIVO_SDK_ERROR,
+                "refreshPass could not find an access token. Expected accessToken/refreshToken. " +
+                    "Pass the tokens object from a retrieved pass through unchanged."
+            )
+            return
+        }
 
         launch {
             return@launch when (val result = BrivoSDKOnair.instance.refreshPass(brivoTokens)) {
@@ -162,6 +179,13 @@ class BrivoSDKModule(reactApplicationContext: ReactApplicationContext) : ReactCo
             .emit(eventName.name,params)
     }
 
+    /** Emits failures as `{ "error": message }` so JS can tell them from the plain-string statuses. */
+    private fun sendErrorEvent(eventName: EventNames, message: String) {
+        val payload = Arguments.createMap().apply { putString("error", message) }
+        reactApplicationContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+            .emit(eventName.name, payload)
+    }
+
     @ReactMethod
     fun unlockAccessPoint(passId: String, accessPointId: String, unlockStrategy: String?){
         val strategy: UnlockStrategy?
@@ -169,7 +193,7 @@ class BrivoSDKModule(reactApplicationContext: ReactApplicationContext) : ReactCo
             strategy = unlockStrategyTokens[unlockStrategy]
             if (strategy == null) {
                 // Fail loud: an unknown token is a caller bug, not a silent fallback to default.
-                sendEvent(EventNames.UnlockAccessPointUpdate, "Unknown unlockStrategy: $unlockStrategy")
+                sendErrorEvent(EventNames.UnlockAccessPointUpdate, "Unknown unlockStrategy: $unlockStrategy")
                 return
             }
         } else {
@@ -207,13 +231,14 @@ class BrivoSDKModule(reactApplicationContext: ReactApplicationContext) : ReactCo
                         //Handle if needed
                     }
                     AccessPointCommunicationState.FAILED -> {
-                        sendEvent(EventNames.UnlockAccessPointUpdate,
+                        sendErrorEvent(EventNames.UnlockAccessPointUpdate,
                             result.error?.message ?: "Unknown error"
                         )
                     }
                     AccessPointCommunicationState.SCANNING_COOLDOWN -> {
                         val message = result.error?.message?: "Unknown scan cooldown error"
-                        sendEvent(EventNames.UnlockNearestAccessPointUpdate,
+                        // Was UnlockNearestAccessPointUpdate, so this unlock's listener never heard it.
+                        sendErrorEvent(EventNames.UnlockAccessPointUpdate,
                             "$message ${result.scanCooldownDurationInSeconds} seconds"
                         )
                     }
@@ -255,13 +280,13 @@ class BrivoSDKModule(reactApplicationContext: ReactApplicationContext) : ReactCo
                         //Handle if needed
                     }
                     AccessPointCommunicationState.FAILED -> {
-                        sendEvent(EventNames.UnlockNearestAccessPointUpdate,
+                        sendErrorEvent(EventNames.UnlockNearestAccessPointUpdate,
                             result.error?.message ?: "Unknown error"
                         )
                     }
                     AccessPointCommunicationState.SCANNING_COOLDOWN -> {
                         val message = result.error?.message?: "Unknown scan cooldown error"
-                        sendEvent(EventNames.UnlockNearestAccessPointUpdate,
+                        sendErrorEvent(EventNames.UnlockNearestAccessPointUpdate,
                             "$message ${result.scanCooldownDurationInSeconds} seconds"
                         )
                     }
@@ -273,19 +298,24 @@ class BrivoSDKModule(reactApplicationContext: ReactApplicationContext) : ReactCo
 
     @ReactMethod
     fun retrieveSDKLocallyStoredPasses(promise: Promise) {
-        when (val result = BrivoSDKOnair.instance.retrieveSDKLocallyStoredPasses()) {
-            is BrivoSDKApiState.Failed -> {
-                promise.reject(result.brivoError.code.toString(), result.brivoError.message)
-            }
+        // Wrapped so an SDK throw rejects rather than leaving the promise unsettled.
+        try {
+            when (val result = BrivoSDKOnair.instance.retrieveSDKLocallyStoredPasses()) {
+                is BrivoSDKApiState.Failed -> {
+                    promise.reject(result.brivoError.code.toString(), result.brivoError.message)
+                }
 
-            is BrivoSDKApiState.Success -> {
-                val passesMap = result.data
-                if (passesMap.isEmpty()) {
-                    promise.resolve(null)
-                } else {
-                    promise.resolve(Gson().toJson(passesMap.values))
+                is BrivoSDKApiState.Success -> {
+                    val passesMap = result.data
+                    if (passesMap.isEmpty()) {
+                        promise.resolve(null)
+                    } else {
+                        promise.resolve(Gson().toJson(passesMap.values))
+                    }
                 }
             }
+        } catch (e: Exception) {
+            promise.reject(BRIVO_SDK_ERROR, e.localizedMessage ?: "Failed to retrieve stored passes")
         }
     }
 

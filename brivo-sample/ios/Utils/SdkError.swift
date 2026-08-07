@@ -15,7 +15,8 @@ enum SdkError: Error, CustomNSError {
   case missingValidPassId
   case missingValidPassCode
   case jsonNotDictionary
-  case missingTokensInJSON
+  /// Carries the keys that were present, so the message can say what arrived, not just what wasn't.
+  case missingTokensInJSON(receivedKeys: [String])
   case failedToCreateBrivoTokens
   case refreshError(BrivoError)
   case invalidJSON
@@ -67,8 +68,18 @@ enum SdkError: Error, CustomNSError {
       message = "Please enter a valid passCode"
     case .jsonNotDictionary:
       message = "JSON is not a dictionary"
-    case .missingTokensInJSON:
-      message = "Missing tokens in JSON"
+    case .missingTokensInJSON(let receivedKeys):
+      let received = receivedKeys.isEmpty
+        ? "none — the payload was an empty object"
+        : receivedKeys.joined(separator: ", ")
+      message = """
+        refreshPass could not find an access token in the payload. \
+        Expected "access_token"/"refresh_token" (iOS SDK >= 3.3.0) or legacy \
+        "accessToken"/"refreshToken" (iOS SDK <= 2.7.x). Received keys: [\(received)]. \
+        If you rebuilt this payload field by field, note that SDK >= 3.3.0 emits snake_case, \
+        so reading .accessToken off a retrieved pass yields undefined — pass the tokens object \
+        from retrieveSDKLocallyStoredPasses straight through instead.
+        """
     case .failedToCreateBrivoTokens:
       message = "Failed to create BrivoTokens"
     case .refreshError(let brivoError):

@@ -72,13 +72,13 @@ class BrivoSDKModule: RCTEventEmitter {
       return
     }
 
-    Task {
+    Task { @MainActor in
       do {
         let onAirResult = try await BrivoSDKOnAir.instance().redeemPass(passId: passId,
                                                                         passCode: passCode)
         switch onAirResult {
         case .success(let pass):
-          resolve(pass?.asJsonString ?? "")
+          resolve(Self.normalizingTokenKeys(pass?.asJsonString) ?? "")
         case .failure(let error):
           reject(
             ConstantsForSDK.brivoSDKLoggerTag,
@@ -101,13 +101,25 @@ class BrivoSDKModule: RCTEventEmitter {
     _ resolve: @escaping RCTPromiseResolveBlock,
     onFailed reject: @escaping RCTPromiseRejectBlock
   ) {
-    Task {
-      let onAirResult = try await BrivoSDKOnAir.instance().retrieveSDKLocallyStoredPasses()
-      switch onAirResult {
-      case .success(let passes):
-        let jsonString = "[" + passes.map { $0.asJsonString ?? "" }.joined(separator: ",") + "]"
-        resolve(jsonString)
-      case .failure(let error):
+    Task { @MainActor in
+      do {
+        let onAirResult = try await BrivoSDKOnAir.instance().retrieveSDKLocallyStoredPasses()
+        switch onAirResult {
+        case .success(let passes):
+          // compactMap, not map-with-"": one pass that fails to encode would otherwise emit an
+          // empty element and make the whole array invalid JSON, losing every other pass too.
+          let jsonString = "[" + passes.compactMap {
+            Self.normalizingTokenKeys($0.asJsonString)
+          }.joined(separator: ",") + "]"
+          resolve(jsonString)
+        case .failure(let error):
+          reject(
+            ConstantsForSDK.brivoSDKLoggerTag,
+            error.localizedDescription,
+            error
+          )
+        }
+      } catch {
         reject(
           ConstantsForSDK.brivoSDKLoggerTag,
           error.localizedDescription,
@@ -134,10 +146,10 @@ class BrivoSDKModule: RCTEventEmitter {
       strategy = nil
     }
 
-    BrivoSDKAccess.instance().turnOnCentral()
-    let sdkAccess = BrivoSDKAccess.instance()
-
     Task { @MainActor in
+      let sdkAccess = BrivoSDKAccess.instance()
+      sdkAccess.turnOnCentral()
+
       let stream = await sdkAccess.unlockAccessPoint(
         passId: passId,
         accessPointId: accessPointId,
@@ -216,9 +228,12 @@ class BrivoSDKModule: RCTEventEmitter {
         throw SdkError.invalidJSON
       }
 
-      guard let accessToken = object["accessToken"] as? String,
-            let refreshToken = object["refreshToken"] as? String else {
-        throw SdkError.missingTokensInJSON
+      // camelCase is canonical; snake_case is still accepted from the raw SDK >= 3.3.0 shape.
+      let accessToken = (object["accessToken"] ?? object["access_token"]) as? String
+      let refreshToken = (object["refreshToken"] ?? object["refresh_token"]) as? String
+
+      guard let accessToken = accessToken else {
+        throw SdkError.missingTokensInJSON(receivedKeys: object.keys.sorted())
       }
 
       let brivoTokens = BrivoTokens(
@@ -226,13 +241,13 @@ class BrivoSDKModule: RCTEventEmitter {
         refreshToken: refreshToken
       )
 
-      Task {
+      Task { @MainActor in
         do {
           let result = try await BrivoSDKOnAir.instance().refreshPass(brivoTokens: brivoTokens)
           switch result {
           case .success(let pass):
             if let pass = pass {
-              resolve(pass.asJsonString)
+              resolve(Self.normalizingTokenKeys(pass.asJsonString))
             } else {
               resolve("")
             }
@@ -248,8 +263,11 @@ class BrivoSDKModule: RCTEventEmitter {
         switch error {
         case SdkError.invalidJSON:
             sdkError = .failedToParseJSON
+        // Without this case it falls to `default` and is misreported as "Failed to parse JSON".
+        case SdkError.missingTokensInJSON(let receivedKeys):
+            sdkError = .missingTokensInJSON(receivedKeys: receivedKeys)
         case SdkError.missingTokens:
-            sdkError = .missingTokensInJSON
+            sdkError = .missingTokensInJSON(receivedKeys: [])
         case SdkError.failedToCreateBrivoTokens:
             sdkError = .failedToCreateBrivoTokens
         case SdkError.refreshError(let brivoError):
@@ -264,10 +282,10 @@ class BrivoSDKModule: RCTEventEmitter {
   @objc(unlockNearestAccessPoint)
   func unlockNearestAccessPoint() {
 
-    BrivoSDKAccess.instance().turnOnCentral()
-    let sdkAccess = BrivoSDKAccess.instance()
-
     Task { @MainActor in
+      let sdkAccess = BrivoSDKAccess.instance()
+      sdkAccess.turnOnCentral()
+
       let stream = await sdkAccess.unlockNearestBLEAccessPoint(cancellationSignal: nil)
       do {
         for try await result in stream {
@@ -332,6 +350,45 @@ class BrivoSDKModule: RCTEventEmitter {
   @MainActor private func resetCancellationTimer() {
     self.cancellationTimer?.invalidate()
     self.cancellationTimer = nil
+  }
+
+  // MARK: - Cross-platform payload normalization
+
+  /// Rewrites the SDK's snake_case token keys to camelCase, which is what the Android bridge emits.
+  ///
+  /// Done here, not in the SDK: the SDK's encoder is shared with pass persistence
+  /// (`BrivoPassStorageService.addPass`), so changing its `CodingKeys` would alter the stored
+  /// format and would also change the payload for native integrators who don't have this problem.
+  ///
+  /// Returns the input unchanged on any parse failure, so it can never make a payload worse.
+  private static func normalizingTokenKeys(_ json: String?) -> String? {
+    guard let json,
+          let data = json.data(using: .utf8),
+          let parsed = try? JSONSerialization.jsonObject(with: data),
+          let normalized = try? JSONSerialization.data(withJSONObject: camelCasingTokenKeys(in: parsed))
+    else { return json }
+    return String(data: normalized, encoding: .utf8) ?? json
+  }
+
+  /// Recursive so a nesting or array-shape change in the pass model can't bypass the rename.
+  private static func camelCasingTokenKeys(in value: Any) -> Any {
+    if let dictionary = value as? [String: Any] {
+      var result = [String: Any](minimumCapacity: dictionary.count)
+      for (key, nested) in dictionary {
+        let mapped: String
+        switch key {
+        case "access_token": mapped = "accessToken"
+        case "refresh_token": mapped = "refreshToken"
+        default: mapped = key
+        }
+        result[mapped] = camelCasingTokenKeys(in: nested)
+      }
+      return result
+    }
+    if let array = value as? [Any] {
+      return array.map { camelCasingTokenKeys(in: $0) }
+    }
+    return value
   }
 
   // MARK: - RCTBridge
